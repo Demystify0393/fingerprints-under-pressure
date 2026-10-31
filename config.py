@@ -20,6 +20,7 @@ LADDER_BLUR_SIGMA  = [1.0, 2.0, 3.0, 4.0]
 LADDER_RESIZE_S    = [0.75, 0.60, 0.50, 0.45]
 N_CONDITIONS       = 1 + len(LADDER_JPEG_QF) + len(LADDER_BLUR_SIGMA) + len(LADDER_RESIZE_S)  # 13
 
+GENIMAGE_ROOT = "data/unbiased-tiny-genimage"
 SCORED_FAKE_FOLDERS = ["ADM", "glide", "Midjourney", "stable_diffusion_v_1_5", "VQDM", "wukong"]
 REAL_FOLDER         = "Nature"
 # Cold-start = trained only on GAN-era images, no diffusion
