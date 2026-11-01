@@ -118,3 +118,79 @@ def near_duplicate_paris(hashes_left: np.ndarray, hashes_right: np.ndarray,
             left_indices, right_indices = np.nonzero(distance_block <= max_hamming_distance)
             for row, col in zip(left_indices, right_indices):
                 yield chunk_start + int(row), int(col), int(distance_block[row, col])
+
+# Record Handling
+def new_candidate_record(dataset_name: str, generator_group: str, image_class: str,
+    relative_path: str, absolute_path: str) -> ImageRecord:
+        """
+        Create one record row. Images are kept by default until a rule excludes it.
+        """
+        return {"dataset": dataset_name, "group": generator_group, "class": image_class,
+                "rel_path": relative_path, "abs_path": absolute_path,
+                "kept": 1, "excluded_reason": "", "dup_of": "", "dup_dist": 0,
+                "decoded_ok": False, "format": "", "mode": "", "has_exif": 0,
+                "width": 0, "height": 0, "phash": 0, "error": ""}
+
+def exclude_record(image_record: ImageRecord, collided_with_path: str,
+    hamming_distance: int, exclusion_reason: str) -> None:
+        """
+        Take one record out of the population with a reason.
+        """
+        image_record.update(kept=0, excluded_reason=exclusion_reason,
+            dup_of=collided_with_path, dup_dist=hamming_distance)
+
+# Scans
+def list_image_files(directory: Path) -> list[Path]:
+    """
+    File discovery. Sorted recursive walk over images.
+    """
+    return [path for path in sorted(directory.rglob("*"))
+        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+        and not path.name.startswith(".")]
+
+def scan_genimage_candidates(genimage_root: Path) -> tuple[list[ImageRecord], list[str]]:
+    """
+    Determine roster for GenImage.
+
+    REAL_FOLDER = real class; SCORED_FAKE_FOLDERS = fake class
+    """
+    candidate_records: list[ImageRecord] = []
+    roster_notes: list[str] = []
+    for folder in sorted(path for path in genimage_root.iterdir() if path.is_dir()):
+        if folder.name == cfg.REAL_FOLDER:
+            image_class = "real"
+        elif folder.name in cfg.SCORED_FAKE_FOLDERS:
+            image_class = "fake"
+        else:
+            roster_notes.append(
+                f"Roster skip: {folder.name} (not in scored roster)")
+            continue
+        candidate_records += [
+            new_candidate_record("genimage", folder.name, image_class,
+                                 path.relative_to(genimage_root).as_posix(), str(path))
+            for path in list_image_files(folder)]
+    return candidate_records, roster_notes
+
+def scan_coldstart_candidates(coldstart_root: Path) -> tuple[list[ImageRecord], list[str]]:
+    """
+    Determine roster for cold-start substrate.
+
+    Each category folder holds a real subfolder and a fake subfolder.
+    """
+    real_subfolder_name = cfg.COLDSTART_CLASSES[0]
+    fake_subfolder_name = cfg.COLDSTART_CLASSES[1]
+    candidate_records: list[ImageRecord] = []
+    roster_notes: list[str] = []
+    for category_folder in sorted(path for path in coldstart_root.iterdir()
+                                  if path.is_dir()):
+        if category_folder.name not in cfg.COLDSTART_CATEGORIES:
+            roster_notes.append(
+                f"Roster skip: {category_folder.name} (not in COLDSTART_CATEGORIES)")
+            continue
+        for subfolder_name, image_class in ((real_subfolder_name, "real"),
+                                            (fake_subfolder_name, "fake")):
+            candidate_records += [
+                new_candidate_record("coldstart", category_folder.name, image_class,
+                                     path.relative_to(coldstart_root).as_posix(), str(path))
+                for path in list_image_files(category_folder / subfolder_name)]
+    return candidate_records, roster_notes
