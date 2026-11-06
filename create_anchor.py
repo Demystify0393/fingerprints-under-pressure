@@ -18,8 +18,10 @@ Usage:
 """
 
 import csv
+import io
 import sys
 from pathlib import Path
+from PIL import Image
 
 import config as cfg
 
@@ -35,6 +37,7 @@ MANIFEST_COLUMNS = ["dataset", "group", "class", "rel_path", "split", "coverage"
                     "anchor_path", "anchor_bytes", "anchor_sha256",
                     "crop_left", "crop_top"]
 
+# Input
 def read_split_hash(version_file_path: Path) -> str:
     """
     Extract the frozen split's table hash from split_version.txt.
@@ -60,7 +63,59 @@ def load_split_records(split_manifest_path: Path) -> list[dict]:
         sys.exit("Split table is empty")
     return split_records
 
+# Paths
+def get_source_path(split_record: dict) -> Path:
+    """
+    Gets the filesystem path of the original image: dataset root + ledger rel_path.
+    """
+    dataset_name = split_record["dataset"]
+    if dataset_name not in DATASET_ROOTS:
+        sys.exit(f"No root pinned for dataset '{dataset_name}'")
+    return DATASET_ROOTS[dataset_name] / split_record["rel_path"]
 
+def probe_source_paths(split_records: list[dict]) -> None:
+    """
+    Probe one source path per dataset (first record) before actual run is initiated - save time if there's an error.
+    """
+    probed_datasets: set[str] = set()
+    for split_record in split_records:
+        dataset_name = split_record["dataset"]
+        if dataset_name in probed_datasets:
+            continue
+        probed_datasets.add(dataset_name)
+        source = get_source_path(split_record)
+        if not source.is_file():
+            sys.exit(f"Source not found for {dataset_name}: {source} - fix get_source_path()")
+
+def set_anchor_path(split_record: dict) -> Path:
+    """
+    Sets where the anchor bytes live: <run>/<dataset>/<group>/<class>/<name>.jpg.
+
+    Group and class are mirrored, so anchors should stay collision-free.
+    """
+    anchor_name = Path(split_record["rel_path"]).with_suffix(".jpg").name
+    return (OUTPUT_DIR / split_record["dataset"] / split_record["group"] / split_record["class"] / anchor_name)
+
+def make_anchor_bytes(split_record: dict) -> tuple[bytes, int, int]:
+    """
+    Transforms an image record (ledger row) into the physical anchor.
+
+    Returns (anchor_bytes, crop_left, crop_top).
+    """
+    with Image.open(get_source_path(split_record)) as img:
+        img.load()
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        native_width, native_height = img.size
+        assert min(native_width, native_height) >= cfg.GEOMETRY_SIZE, f"Source smaller than crop {get_source_path(split_record)}"
+
+        crop_left = (native_width - cfg.GEOMETRY_SIZE) // 2
+        crop_top = (native_height - cfg.GEOMETRY_SIZE) // 2
+        crop = img.crop((crop_left, crop_top, crop_left + cfg.GEOMETRY_SIZE, crop_top + cfg.GEOMETRY_SIZE))
+
+        anchor_buffer = io.BytesIO()
+        crop.save(anchor_buffer, format="JPEG", quality=cfg.ANCHOR_QUALITY, subsampling=cfg.ANCHOR_SUBSAMPLING)
+    return anchor_buffer.getvalue(), crop_left, crop_top
 
 if __name__ == "__main__":
     pass
