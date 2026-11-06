@@ -18,6 +18,7 @@ Usage:
 """
 
 import csv
+from datetime import datetime, timezone, UTC
 import hashlib
 import io
 import json
@@ -143,7 +144,7 @@ def text_for_hashing(input_split_path: Path, split_hash: str, fingerprint: str,
         Same split table, config, and environment should give same anchor_hash value.
         """
         lines = [
-            "Frozen Anchor Manifest",
+            "# Frozen Anchor Manifest",
             f"input_split={input_split_path.as_posix()}",
             f"input_split_hash={split_hash}",
             f"anchors_config_fingerprint={fingerprint}",
@@ -161,6 +162,39 @@ def assert_integrity(split_records: list[dict], anchor_rows: list[dict]) -> None
     assert len(anchor_rows) == len(split_records), "Anchor count != split count"
     anchor_paths = [row["anchor_path"] for row in anchor_rows]
     assert len(set(anchor_paths)) == len(anchor_paths), "Anchor path collision"
+
+# Output
+def write_anchor_manifest(manifest_path: Path, sorted_anchor_rows: list[dict]) -> None:
+    """
+    Writes the frozen anchor manifest - one row per kept image.
+
+    Anchor identity: (path, size, sha256, crop offsets).
+    """
+    with manifest_path.open("w", newline="", encoding="utf-8") as manifest_file:
+        writer = csv.writer(manifest_file, lineterminator="\n")
+        writer.writerow(MANIFEST_COLUMNS)
+        for row in sorted_anchor_rows:
+            writer.writerow([row[column] for column in MANIFEST_COLUMNS])
+
+def write_anchor_version(version_path: Path, input_split_path: Path, split_hash: str, fingerprint: str,
+    environment: str, num_anchors: int, total_anchor_bytes: int, anchor_hash: str) -> None:
+        """
+        Provenance record.
+
+        Note that generated_utc is only for display.
+        """
+        lines = [
+            "# Frozen Anchor Manifest",
+            f"generated_utc={datetime.now(UTC).isoformat()}",
+            f"input_split={input_split_path.as_posix()}",
+            f"input_split_hash={split_hash}",
+            f"anchors_config_fingerprint={fingerprint}",
+            f"env={environment}",
+            f"anchor_hash=sha256:{anchor_hash}",
+            f"version={anchor_hash}",
+            f"rows={num_anchors} bytes={total_anchor_bytes}",
+        ]
+        version_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 if __name__ == "__main__":
     pass
