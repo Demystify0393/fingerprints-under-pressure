@@ -18,7 +18,9 @@ Usage:
 """
 
 import csv
+import hashlib
 import io
+import json
 import sys
 from pathlib import Path
 from PIL import Image
@@ -116,6 +118,49 @@ def make_anchor_bytes(split_record: dict) -> tuple[bytes, int, int]:
         anchor_buffer = io.BytesIO()
         crop.save(anchor_buffer, format="JPEG", quality=cfg.ANCHOR_QUALITY, subsampling=cfg.ANCHOR_SUBSAMPLING)
     return anchor_buffer.getvalue(), crop_left, crop_top
+
+# Identity and hashing
+def config_fingerprint() -> str:
+    """
+    SHA-256 hash over every pin in config.py (same as dataset_splits.py).
+    """
+    pins = {name: value for name, value in vars(cfg).items() if name.isupper() and not name.startswith("_")}
+    ground_truth_json = json.dumps(pins, sort_keys=True, default=str)
+    return f"sha256: {hashlib.sha256(ground_truth_json.encode("utf-8")).hexdigest()}"
+
+def environment_line() -> str:
+    """
+    Grabs the PIL encoder environment version to make sure the anchor's identity includes it
+    """
+    import PIL
+    return f"python {sys.version.split()[0]} pillow {PIL.__version__}"
+
+def text_for_hashing(input_split_path: Path, split_hash: str, fingerprint: str,
+    environment: str, sorted_anchor_rows: list[dict]) -> str:
+        """
+        Create anchor's manifest identity: provenance lines, every row (tab-joined and sorted).
+
+        Same split table, config, and environment should give same anchor_hash value.
+        """
+        lines = [
+            "Frozen Anchor Manifest",
+            f"input_split={input_split_path.as_posix()}",
+            f"input_split_hash={split_hash}",
+            f"anchors_config_fingerprint={fingerprint}",
+            f"env={environment}",
+        ] + ["\t".join(str(row[column]) for column in MANIFEST_COLUMNS)
+             for row in sorted_anchor_rows]
+        return "\n".join(lines) + "\n"
+
+def assert_integrity(split_records: list[dict], anchor_rows: list[dict]) -> None:
+    """
+    Two checks before anything is hashed:
+        1. One anchor row per split row.
+        2. Every anchor path is unique.
+    """
+    assert len(anchor_rows) == len(split_records), "Anchor count != split count"
+    anchor_paths = [row["anchor_path"] for row in anchor_rows]
+    assert len(set(anchor_paths)) == len(anchor_paths), "Anchor path collision"
 
 if __name__ == "__main__":
     pass
