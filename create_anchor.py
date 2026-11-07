@@ -18,12 +18,13 @@ Usage:
 """
 
 import csv
-from datetime import datetime, timezone, UTC
 import hashlib
 import io
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+
 from PIL import Image
 
 import config as cfg
@@ -39,6 +40,8 @@ DATASET_ROOTS = {"genimage": Path(cfg.GENIMAGE_ROOT),
 MANIFEST_COLUMNS = ["dataset", "group", "class", "rel_path", "split", "coverage",
                     "anchor_path", "anchor_bytes", "anchor_sha256",
                     "crop_left", "crop_top"]
+
+PROGRESS_EVERY = 2000
 
 # Input
 def read_split_hash(version_file_path: Path) -> str:
@@ -196,5 +199,71 @@ def write_anchor_version(version_path: Path, input_split_path: Path, split_hash:
         ]
         version_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+def main() -> None:
+    """
+    Driver.
+
+    Load split table -> probe path join -> create anchors -> verify integrity -> freeze under hash.
+    """
+    manifest_path = OUTPUT_DIR / "anchor_manifest.csv"
+    version_path = OUTPUT_DIR / "anchor_version.txt"
+    # Prevent manifest file from being overwritten
+    if manifest_path.exists():
+        sys.exit("anchor_manifest.csv exists. Exiting program...")
+
+    print(f"Pins: GEOMETRY_SIZE={cfg.GEOMETRY_SIZE}  ANCHOR_QUALITY={cfg.ANCHOR_QUALITY}  "
+          f"ANCHOR_SUBSAMPLING={cfg.ANCHOR_SUBSAMPLING}")
+    environment = environment_line()
+    print(f"Env: {environment}")
+
+    split_hash = read_split_hash(INPUT_SPLIT_VERSION_PATH)
+    split_records = load_split_records(INPUT_SPLIT_PATH)
+    print(f"Input split: {INPUT_SPLIT_PATH} Rows: {len(split_records)}  "
+          f"Hash: {split_hash}")
+    probe_source_paths(split_records)
+
+    anchor_rows: list[dict] = []
+    total_anchor_bytes = 0
+    for record_index, split_record in enumerate(split_records, start=1):
+        anchor_bytes, crop_left, crop_top = make_anchor_bytes(split_record)
+        anchor_path = set_anchor_path(split_record)
+        anchor_path.parent.mkdir(parents=True, exist_ok=True)
+        anchor_path.write_bytes(anchor_bytes)
+        anchor_rows.append({
+            "dataset": split_record["dataset"],
+            "group": split_record["group"],
+            "class": split_record["class"],
+            "rel_path": split_record["rel_path"],
+            "split": split_record["split"],
+            "coverage": split_record["coverage"],
+            "anchor_path": anchor_path.relative_to(OUTPUT_DIR).as_posix(),
+            "anchor_bytes": len(anchor_bytes),
+            "anchor_sha256": f"sha256: {hashlib.sha256(anchor_bytes).hexdigest()}",
+            "crop_left": crop_left,
+            "crop_top": crop_top,
+        })
+        total_anchor_bytes += len(anchor_bytes)
+        if record_index % PROGRESS_EVERY == 0:
+            print(f"[{record_index}/{len(split_records)}] anchors written")
+
+    assert_integrity(split_records, anchor_rows)
+
+    sorted_anchor_rows = sorted(anchor_rows, key=lambda row:
+                                (row["dataset"], row["group"], row["class"], row["rel_path"]))
+    fingerprint = config_fingerprint()
+    canonical_text = text_for_hashing(INPUT_SPLIT_PATH, split_hash,
+                                                fingerprint, environment, sorted_anchor_rows)
+    anchor_hash = hashlib.sha256(canonical_text.encode("utf-8")).hexdigest()
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    write_anchor_manifest(manifest_path, sorted_anchor_rows)
+    write_anchor_version(version_path, INPUT_SPLIT_PATH, split_hash, fingerprint,
+                         environment, len(anchor_rows), total_anchor_bytes, anchor_hash)
+
+    print(f"\nWrote {manifest_path}")
+    print(f"Wrote {version_path}")
+    print(f"Anchors: {len(anchor_rows)}")
+    print(f"Version: {anchor_hash}")
+
 if __name__ == "__main__":
-    pass
+    main()
