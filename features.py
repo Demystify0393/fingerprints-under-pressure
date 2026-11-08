@@ -45,6 +45,8 @@ ANCHOR_HASH_LINE_PREFIX   = "anchor_hash="
 OUTPUT_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("outputs/features")
 
 PROGRESS_EVERY = 2000
+SLOPE_R_MIN, SLOPE_R_MAX = 8, 120
+RESIDUAL_SHIFTS = ((0, 2), (2, 0), (2, 2), (0, 4))
 
 def build_feature_columns() -> list[str]:
     """
@@ -107,3 +109,173 @@ def config_fingerprint() -> str:
     return f"sha256: {hashlib.sha256(ground_truth_json.encode("utf-8")).hexdigest()}"
 
 # Degradation Bank
+def condition_bank() -> list[tuple[str, str, dict]]:
+    """
+    The 13 degradation conditions from config.py in order - Anchor first, then three ladders.
+    """
+    bank = [("anchor", "anchor", {})]
+    bank += [(f"jpeg_q{quality}", "jpeg", {"quality": quality})
+             for quality in cfg.LADDER_JPEG_QF]
+    bank += [(f"blur_s{sigma}", "blur", {"sigma": sigma})
+             for sigma in cfg.LADDER_BLUR_SIGMA]
+    bank += [(f"resize_f{factor}", "resize", {"factor": factor})
+             for factor in cfg.LADDER_RESIZE_S]
+    assert len(bank) == cfg.N_CONDITIONS, "Bank size != N_CONDITIONS from config"
+    return bank
+
+def apply_degradation(base_rgb: Image.Image, family:str, params: dict) -> Image.Image:
+    """
+    One degradation applied to the anchor image.
+
+    Anchor and degradation conditions:
+        anchor -> (clean reference image at JPEG QF95)
+        jpeg   -> re-encode image at quality, then decode
+        blur   -> GaussianBlur (PIL raidus is the signma in config)
+        resize -> bicubic down to round(256 * factor), then bicubic back up to 256
+    """
+    if family == "anchor":
+        return base_rgb
+    if family == "jpeg":
+        rung_buffer = io.BytesIO()
+        base_rgb.save(rung_buffer, format="JPEG", quality=params["quality"],
+                      subsampling=cfg.ANCHOR_SUBSAMPLING)
+        return Image.open(rung_buffer).convert("RGB")
+    if family == "blur":
+        return base_rgb.filter(ImageFilter.GaussianBlur(radius=params["sigma"]))
+    if family == "resize":
+        small_size = round(cfg.GEOMETRY_SIZE * params["factor"])
+        down = base_rgb.resize((small_size, small_size), Image.Resampling.BICUBIC)
+        return down.resize((cfg.GEOMETRY_SIZE, cfg.GEOMETRY_SIZE), Image.Resampling.BICUBIC)
+    sys.exit(f"Unknown degradation family: {family}")
+
+# Three family features
+def spectrum_features(pixels: np.ndarray) -> dict[str, float]:
+    """
+    Spectrum family.
+
+    Azimuthally averaged log1p-magnitude DFT (rings 1-64), slope of that profile (natural log domain, rings 1-64)
+    and the HF energy fraction beyond half the raidus (upsampling and JPEG races live there).
+    """
+    grayscale = rgb2gray(pixels)
+    frequency_shift = np.fft.fftshift(np.fft.fft2(grayscale))
+    magnitude = np.abs(frequency_shift)
+    log_magnitude = np.log1p(magnitude)
+
+    height, width = log_magnitude.shape
+    center_y, center_x = height // 2, width // 2
+    grid_y, grid_x = np.ogrid[:height, :width]
+    radius_float = np.sqrt((grid_y - center_y) ** 2 + (grid_x - center_x) ** 2)
+    radius_int = radius_float.astype(int)
+    ring_sums = np.bincount(radius_int.ravel(), weights=log_magnitude.ravel())
+    ring_counts = np.bincount(radius_int.ravel())
+    profile = ring_sums / np.maximum(ring_counts, 1)   # skip DC bin (radius 0)
+
+    features = {f"spec_ring_{ring:03d}": profile[ring] for ring in range(1, 65)}
+    ring_indices = np.arange(1, 65)
+    features["spec_slope"] = np.polyfit(np.log(ring_indices),
+                                        np.log(profile[1:65] + 1e-9), 1)[0]
+    power = magnitude ** 2
+    total_power = power[radius_int > 0].sum()
+    features["spec_hf_ratio"] = (power[radius_float > min(center_y, center_x) / 2.0].sum()
+                                 / (total_power + 1e-12))
+    return features
+
+def residual_features(pixels: np.ndarray) -> dict[str, float]:
+    """
+    Residual family.
+
+    R = I - Gaussian(sigma=1) per RGB channel. Five magnitude stats per channel.
+    """
+    features: dict[str, float] = {}
+    for channel_index, channel_name in enumerate(("r", "g", "b")):
+        channel = pixels[:, :, channel_index]
+        blur = gaussian(channel, sigma=1.0)
+        residual = channel - blur
+        residual_mag = np.abs(residual)
+        features[f"resid_absmean_{channel_name}"] = residual_mag.mean()
+        features[f"resid_std_{channel_name}"] = residual.std()
+        features[f"resid_energy_{channel_name}"] = (residual * residual).mean()
+        features[f"resid_p99_{channel_name}"] = np.percentile(residual_mag, 99)
+        features[f"resid_frac3sig_{channel_name}"] = \
+            (residual_mag > 3 * (residual_mag.std() + 1e-12)).mean()
+    return features
+
+def colour_features(pixels: np.ndarray) -> dict[str, float]:
+    """
+    Colour family.
+
+    Per-channel mean/std/skew and HSV saturation/value mean/std.
+    """
+    features: dict[str, float] = {}
+    for channel_index, channel_name in enumerate(("r", "g", "b")):
+        channel = pixels[:, :, channel_index]
+        channel_mean = channel.mean()
+        channel_std = channel.std() + 1e-12
+        features[f"colour_{channel_name}_mean"] = channel_mean
+        features[f"colour_{channel_name}_std"] = channel_std
+        features[f"colour_{channel_name}_skew"] = \
+            (((channel - channel_mean) / channel_std) ** 3).mean()
+    hsv = rgb2hsv(pixels)
+    features["colour_sat_mean"] = hsv[:, :, 1].mean()
+    features["colour_sat_std"] = hsv[:, :, 1].std()
+    features["colour_val_mean"] = hsv[:, :, 2].mean()
+    features["colour_val_std"] = hsv[:, :, 2].std()
+    return features
+
+# Breakpoint measurements
+def spectral_slope(gray: np.ndarray) -> float:
+    """
+    Radially averaged FFT power spectrum slope.
+
+    2D FFT of 256x256 grayscale pixels -> power -> mean power per unit -> radial bin ->
+    ordinary least squares of log10(power) vs log10(radius) over mid-high band (SLOPE_R_MIN, SLOPE_R_MAX).
+    Lowest bins carry edge effects
+    """
+    size = gray.shape[0]
+    grid = np.mgrid[0:size, 0:size]
+    radius = np.sqrt((grid[1] - size // 2) ** 2 + (grid[0] - size // 2) ** 2).astype(int)
+    power = np.abs(np.fft.fftshift(np.fft.fft2(gray))) ** 2
+    bin_sums = np.bincount(radius.ravel(), weights=power.ravel())
+    bin_counts = np.bincount(radius.ravel())
+    mean_power = bin_sums / bin_counts
+    fit_bins = np.arange(SLOPE_R_MIN, SLOPE_R_MAX + 1)
+    slope, _ = np.polyfit(np.log10(fit_bins), np.log10(mean_power[fit_bins]), 1)
+    return float(slope)
+
+def residual_autocorr(gray: np.ndarray, img: Image.Image) -> float:
+    """
+    PRNU-style residual statistic.
+
+    Residual = pixels - 3x3 median (high-pass); statistic = mean |Pearson|
+    correlation of the residual with itself at fixed shifts >= 2 px.
+    """
+    median_image = img.filter(ImageFilter.MedianFilter(3))
+    residual = gray - np.asarray(median_image, dtype=np.float64)
+    correlations = []
+    for dy, dx in RESIDUAL_SHIFTS:
+        window_a = residual[: gray.shape[0] - dy, : gray.shape[1] - dx]
+        window_b = residual[dy:, dx:]
+        window_a -= window_a.mean()
+        window_b -= window_b.mean()
+        denominator = window_a.std() * window_b.std()
+        correlations.append(0.0 if denominator == 0
+                            else abs(float((window_a * window_b).mean() / denominator)))
+    return float(sum(correlations) / len(correlations))
+
+def measure_row(condition_rgb: Image.Image) -> dict[str, float]:
+    """
+    All 96 feature values for one degradation condition.
+
+    One array conversion per condition. Note that the breakpoint measurements use the Pillow-L grayscale for input.
+    """
+    pixels = np.asarray(condition_rgb, dtype=np.float64) / 255.0
+    img = condition_rgb.convert("L")
+    gray = np.asarray(img, dtype=np.float64)
+    measured = {}
+    measured.update(spectrum_features(pixels))
+    measured.update(residual_features(pixels))
+    measured.update(colour_features(pixels))
+    measured["spectral_slope"] = spectral_slope(gray)
+    measured["residual_autocorr"] = residual_autocorr(gray, img)
+    assert set(measured) == set(build_feature_columns()), "Measured keys != columns"
+    return measured
