@@ -64,3 +64,46 @@ def build_feature_columns() -> list[str]:
 
 FEATURE_COLUMNS = ["dataset", "group", "class", "rel_path", "split", "coverage",
                    "condition"] + build_feature_columns()
+
+# Helper functions
+def read_anchor_hash(version_file_path: Path) -> str:
+    """
+    Extract the frozen anchor set's hash from anchor_version.txt.
+
+    Force program exit if the file or the hash line is missing.
+    """
+    if not version_file_path.is_file():
+        sys.exit(f"Anchor version not found: {version_file_path}")
+    for line in version_file_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(ANCHOR_HASH_LINE_PREFIX):
+            return line.split("=", 1)[1].strip()
+    sys.exit(f"No '{ANCHOR_HASH_LINE_PREFIX}' line in {version_file_path}")
+
+def load_anchor_rows(manifest_path: Path) -> list[dict]:
+    """
+    Read anchor manifest.
+    """
+    if not manifest_path.is_file():
+        sys.exit(f"Anchor manifest not found: {manifest_path} - stage 3 must be frozen first")
+    with manifest_path.open(encoding="utf-8", newline="") as manifest_file:
+        anchor_rows = list(csv.DictReader(manifest_file))
+    if not anchor_rows:
+        sys.exit("Anchor manifest is empty")
+    return anchor_rows
+
+def environment_line() -> str:
+   """
+   Grabs environment details.
+   """
+   return (f"python {sys.version.split()[0]} pillow {PIL.__version__} "
+           f"numpy {np.__version__} scikit-image {skimage.__version__}")
+
+def config_fingerprint() -> str:
+    """
+    SHA-256 hash over every pin in config.py.
+    """
+    pins = {name: value for name, value in vars(cfg).items() if name.isupper() and not name.startswith("_")}
+    ground_truth_json = json.dumps(pins, sort_keys=True, default=str)
+    return f"sha256: {hashlib.sha256(ground_truth_json.encode("utf-8")).hexdigest()}"
+
+# Degradation Bank
