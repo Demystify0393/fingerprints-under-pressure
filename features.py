@@ -279,3 +279,75 @@ def measure_row(condition_rgb: Image.Image) -> dict[str, float]:
     measured["residual_autocorr"] = residual_autocorr(gray, img)
     assert set(measured) == set(build_feature_columns()), "Measured keys != columns"
     return measured
+
+# Identity
+def text_for_hashing(input_anchor_path: Path, anchor_hash: str, fingerprint: str,
+                     environment: str, sorted_feature_rows: list[dict]) -> str:
+    """
+    The features manifest's identity: provenance lines, every row (tab-joined, sorted).
+    anchor set, config, and environment give the identical features_hash.
+    """
+    lines = [
+        "# Features Manifest",
+        f"input_anchor={input_anchor_path.as_posix()}",
+        f"input_anchor_hash={anchor_hash}",
+        f"features_config_fingerprint={fingerprint}",
+        f"env={environment}",
+    ] + ["\t".join(str(row[column]) for column in FEATURE_COLUMNS)
+         for row in sorted_feature_rows]
+    return "\n".join(lines) + "\n"
+
+def assert_integrity(anchor_rows: list[dict], feature_rows: list[dict], bank: list) -> None:
+    """
+    Three checks before anything is hashed:
+      1. Row count = 1 per anchor_only, 13 per full_bank
+      2. Every full_bank image has the complete bank, every anchor_only image
+         exactly the anchor condition
+      3. No duplicate (image, condition) pair.
+    """
+    expected_rows = sum(len(bank) if row["coverage"] == "full_bank" else 1
+                        for row in anchor_rows)
+    assert len(feature_rows) == expected_rows, "Row count != coverage"
+    seen_pairs: set[tuple[str, str, str]] = set()
+    for row in feature_rows:
+        pair = (row["dataset"], row["rel_path"], row["condition"])
+        assert pair not in seen_pairs, f"Duplicate condition row: {pair}"
+        seen_pairs.add(pair)
+    conditions_per_image: dict[tuple[str, str], int] = {}
+    for row in feature_rows:
+        key = (row["dataset"], row["rel_path"])
+        conditions_per_image[key] = conditions_per_image.get(key, 0) + 1
+    for anchor_row in anchor_rows:
+        key = (anchor_row["dataset"], anchor_row["rel_path"])
+        expected = len(bank) if anchor_row["coverage"] == "full_bank" else 1
+        assert conditions_per_image.get(key) == expected, f"Incomplete bank for {key}"
+
+# Output
+def write_features_manifest(manifest_path: Path, sorted_feature_rows: list[dict]) -> None:
+    """
+    The features manifest - one row per (image, condition).
+    """
+    with manifest_path.open("w", newline="", encoding="utf-8") as manifest_file:
+        writer = csv.writer(manifest_file, lineterminator="\n")
+        writer.writerow(FEATURE_COLUMNS)
+        for row in sorted_feature_rows:
+            writer.writerow([row[column] for column in FEATURE_COLUMNS])
+
+def write_features_version(version_path: Path, input_anchor_path: Path, anchor_hash: str,
+                           fingerprint: str, environment: str, num_rows: int,
+                           num_bank_rows: int, num_anchor_rows: int, features_hash: str) -> None:
+    """
+    Provenance record.
+    """
+    lines = [
+        "# Features Manifest",
+        f"generated_utc={datetime.now(UTC).isoformat()}",
+        f"input_anchor={input_anchor_path.as_posix()}",
+        f"input_anchor_hash={anchor_hash}",
+        f"features_config_fingerprint={fingerprint}",
+        f"env={environment}",
+        f"features_hash=sha256:{features_hash}",
+        f"version={features_hash}",
+        f"rows={num_rows} bank_rows={num_bank_rows} anchor_rows={num_anchor_rows}",
+    ]
+    version_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
