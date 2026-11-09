@@ -47,6 +47,7 @@ OUTPUT_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("outputs/features"
 PROGRESS_EVERY = 2000
 SLOPE_R_MIN, SLOPE_R_MAX = 8, 120
 RESIDUAL_SHIFTS = ((0, 2), (2, 0), (2, 2), (0, 4))
+FLOAT_FORMAT = "{:.6f}"
 
 def build_feature_columns() -> list[str]:
     """
@@ -239,7 +240,10 @@ def spectral_slope(gray: np.ndarray) -> float:
     bin_counts = np.bincount(radius.ravel())
     mean_power = bin_sums / bin_counts
     fit_bins = np.arange(SLOPE_R_MIN, SLOPE_R_MAX + 1)
-    slope, _ = np.polyfit(np.log10(fit_bins), np.log10(mean_power[fit_bins]), 1)
+    fit_power = mean_power[fit_bins]
+    if not np.all(fit_power > 0.0):
+        return 0.0
+    slope, _ = np.polyfit(np.log10(fit_bins), np.log10(fit_power), 1)
     return float(slope)
 
 def residual_autocorr(gray: np.ndarray, img: Image.Image) -> float:
@@ -351,3 +355,76 @@ def write_features_version(version_path: Path, input_anchor_path: Path, anchor_h
         f"rows={num_rows} bank_rows={num_bank_rows} anchor_rows={num_anchor_rows}",
     ]
     version_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+# Driver
+def main() -> None:
+    """
+    Driver.
+
+    Load anchor manifest -> apply the degradation bank -> measure all three
+    families breakpoint readings -> verify integrity -> freeze under hash.
+    """
+    manifest_path = OUTPUT_DIR / "features_manifest.csv"
+    version_path = OUTPUT_DIR / "features_version.txt"
+    if manifest_path.exists():
+        sys.exit("features_manifest.csv exists. Exiting program...")
+
+    bank = condition_bank()
+    print(f"Bank ({len(bank)}): " + ", ".join(condition_id for condition_id, _, _ in bank))
+    environment = environment_line()
+    print(f"Env: {environment}")
+
+    anchor_hash = read_anchor_hash(INPUT_ANCHOR_VERSION_PATH)
+    anchor_rows = load_anchor_rows(INPUT_ANCHOR_PATH)
+    num_full_bank = sum(1 for row in anchor_rows if row["coverage"] == "full_bank")
+    num_anchor_only = len(anchor_rows) - num_full_bank
+    print(f"Input anchor: {INPUT_ANCHOR_PATH} Anchors: {len(anchor_rows)}  "
+          f"Hash: {anchor_hash}")
+    print(f"Coverage: full_bank {num_full_bank} x {len(bank)} = "
+          f"{num_full_bank * len(bank)} bank rows, anchor_only {num_anchor_only} x 1")
+
+    feature_rows: list[dict] = []
+    for anchor_index, anchor_row in enumerate(anchor_rows, start=1):
+        anchor_bytes = (INPUT_ANCHOR_ROOT / anchor_row["anchor_path"]).read_bytes()
+        base_rgb = Image.open(io.BytesIO(anchor_bytes)).convert("RGB")
+        conditions = bank if anchor_row["coverage"] == "full_bank" else bank[:1]
+        for condition_id, family, params in conditions:
+            measured = measure_row(apply_degradation(base_rgb, family, params))
+            feature_rows.append({
+                "dataset": anchor_row["dataset"],
+                "group": anchor_row["group"],
+                "class": anchor_row["class"],
+                "rel_path": anchor_row["rel_path"],
+                "split": anchor_row["split"],
+                "coverage": anchor_row["coverage"],
+                "condition": condition_id,
+                **{name: FLOAT_FORMAT.format(measured[name])
+                   for name in build_feature_columns()},
+            })
+        if anchor_index % PROGRESS_EVERY == 0:
+            print(f"[{anchor_index}/{len(anchor_rows)}] anchors measured")
+
+    assert_integrity(anchor_rows, feature_rows, bank)
+
+    bank_order = {condition_id: position for position, (condition_id, _, _) in enumerate(bank)}
+    sorted_feature_rows = sorted(feature_rows, key=lambda row:
+                                 (row["dataset"], row["group"], row["class"],
+                                  row["rel_path"], bank_order[row["condition"]]))
+    fingerprint = config_fingerprint()
+    canonical_text = text_for_hashing(INPUT_ANCHOR_PATH, anchor_hash, fingerprint,
+                                      environment, sorted_feature_rows)
+    features_hash = hashlib.sha256(canonical_text.encode("utf-8")).hexdigest()
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    write_features_manifest(manifest_path, sorted_feature_rows)
+    write_features_version(version_path, INPUT_ANCHOR_PATH, anchor_hash, fingerprint,
+                           environment, len(feature_rows),
+                           num_full_bank * len(bank), num_anchor_only, features_hash)
+
+    print(f"\nWrote {manifest_path}")
+    print(f"Wrote {version_path}")
+    print(f"Rows: {len(feature_rows)} (bank {num_full_bank * len(bank)} and anchor {num_anchor_only})")
+    print(f"Version: {features_hash}")
+
+if __name__ == "__main__":
+    main()
