@@ -246,3 +246,119 @@ def check_structure(header: list[str], rows: list[dict]) -> None:
             sys.exit(f"Coldstart group {group} has no cal rows")
         print(f"Coldstart {group}: train {sum(1 for r in group_rows if r['split'] == 'train')} / cal {sum(1 for r in group_rows if r['split'] == 'cal')} labels {sorted({r['class'] for r in group_rows})}")
     print(f"Cold start substrate: fit regime {n_train}, cal slice {n_cal} (never scored or evaluated)")
+
+# Lens infrastructure
+
+def fit_lenses(x_all: np.ndarray, fit_indices: np.ndarray, y_fit: np.ndarray) -> list[dict]:
+    """
+    The four lenses (classifiers) - a per-family StandardScaler (fit on the fit rows only), LogisticRegression with the pinned defaults.
+
+    The lenses (one for each family and one combinatio of each family) are returned as a list.
+    """
+    lenses = []
+    for lens_name, lens_columns in LENS_FAMILIES:
+        # np.ix_ = get these rows and columns
+        x_fit = x_all[np.ix_(fit_indices, lens_positions(lens_columns))]
+        scaler = StandardScaler().fit(x_fit)
+        model = LogisticRegression(**LENS_PARAMS).fit(scaler.transform(x_fit), y_fit)
+        lenses.append({"name": lens_name, "columns": lens_columns,
+                       "scaler": scaler, "model": model})
+    return lenses
+
+def score_rows(lenses: list[dict], x_all: np.ndarray, row_indices: np.ndarray) -> np.ndarray:
+    """
+    Each lens determines how fake an image looks and a number is returned per (image, lens).
+
+    Logistic unit scores for the given rows, one column per lens. A lens with a Platt calibration means its AUROC is unchanged - calibration exists for operating point comparisons.
+    """
+    scores = np.empty((len(row_indices), len(lenses)), dtype=np.float64)
+    for lens_index, lens in enumerate(lenses):
+        transformed = lens["scaler"].transform(x_all[np.ix_(row_indices, lens_positions(lens["columns"]))])
+        # Logistic unit
+        logit = lens["model"].decision_function(transformed)
+        # Platt for Platt calibration - only cold start has this
+        if "platt" in lens:
+            logit = lens["platt"].coef_[0][0] * logit + lens["platt"].intercept_[0]
+        scores[:, lens_index] = logit
+    return scores
+
+def lens_definition(lens: dict) -> str:
+    """
+    Builds a JSON record for each lens that could be used to build it from scratch.
+
+    Feature order, scaler, coefficients, pinned solver params - and the Platt coefficients when the lens carries them.
+    """
+    record = {
+        "features": lens["columns"],
+        "scaler_mean":  [float(value) for value in lens["scaler"].mean_],
+        "scaler_scale": [float(value) for value in lens["scaler"].scale_],
+        "coef": [float(value) for value in lens["model"].coef_[0]],
+        "intercept": float(lens["model"].intercept_[0]),
+        "params": LENS_PARAMS,
+    }
+    if "platt" in lens:
+        record["platt_coef"] = float(lens["platt"].coef_[0][0])
+        record["platt_intercept"] = float(lens["platt"].intercept_[0])
+    return json.dumps(record, sort_keys=True)
+
+def add_cells(cells: list[dict], skipped: list[str], lenses: list[dict], eval_name: str,
+              row_indices: np.ndarray, score_matrix: np.ndarray, rows: list[dict],
+              real_mask: np.ndarray, condition_rank: dict[str, int]) -> None:
+    """
+    For one evaluation set, it groups the rows by condition (anchor, jpeg_q90), and for every (lens, condition) pair computes one AUC number - plus how many real and fake images went into it.
+
+    One cell per (lens, condition) where both classes are present within the eval set.
+    """
+    by_condition: dict[str, list[int]] = {}
+    for position, row_index in enumerate(row_indices):
+        by_condition.setdefault(rows[row_index]["condition"], []).append(position)
+    for lens_index, lens in enumerate(lenses):
+        for condition in sorted(by_condition, key=lambda c: condition_rank[c]):
+            positions = by_condition[condition]
+            absolute_rows = row_indices[positions]
+            y = (~real_mask[absolute_rows]).astype(int)
+            # A single class is present - no AUC exists
+            if y.min() == y.max():
+                skipped.append(f"{lens['name']}/{eval_name}/{condition}")
+                continue
+            cell_scores = score_matrix[absolute_rows, lens_index]
+            if not np.isfinite(cell_scores).all():
+                sys.exit(f"Non-finite scores for {lens['name']}/{eval_name}/{condition} - score matrix / eval mask mismatch")
+            cells.append({"lens": lens["name"], "eval_set": eval_name,
+                          "condition": condition,
+                          "auc": float(roc_auc_score(y, cell_scores)),
+                          "n_real": int((y == 0).sum()), "n_fake": int((y == 1).sum())})
+
+def assert_integrity(cells: list[dict], skipped: list[str], fold_groups: list[str]) -> None:
+    """
+    Check finished grid against experimental design before hashing.
+
+    Every lens scored the anchor condition on all three primary eval sets.
+    Every LOGO fold produced at least one cell per lens.
+    The cold-start lens has exactly 13 cells.
+    Every AUC is between 0 and 1, and every cell has at least one real and one fake
+    """
+    cell_keys = {(cell["lens"], cell["eval_set"], cell["condition"]) for cell in cells}
+    for lens_name, _ in LENS_FAMILIES:
+        for eval_name in ("train_insample", "cal_checkpoint", "test_primary"):
+            if (lens_name, eval_name, "anchor") not in cell_keys:
+                sys.exit(f"Missing anchor cell for {lens_name}/{eval_name}")
+        for fold_group in fold_groups:
+            if not any(key[0] == lens_name and key[1] == f"fold_{fold_group}"
+                       for key in cell_keys):
+                sys.exit(f"Fold {fold_group} has no cells for lens {lens_name}")
+    for eval_name in ("cal_checkpoint", "test_primary"):
+        n = sum(1 for key in cell_keys if key[0] == "coldstart" and key[1] == eval_name)
+        if n != 13:
+            sys.exit(f"Coldstart {eval_name} cells {n} != 13")
+    for key in cell_keys:
+        if key[0] == "coldstart" and key[1] not in ("cal_checkpoint", "test_primary"):
+            sys.exit(f"Coldstart lens has cells outside its scored populations: {key}")
+    for cell in cells:
+        if not 0.0 <= cell["auc"] <= 1.0:
+            sys.exit(f"AUC out of range: {cell}")
+        if cell["n_real"] < 1 or cell["n_fake"] < 1:
+            sys.exit(f"Degenerate cell: {cell}")
+    print(f"AUC grid: {len(cells)} cells written, {len(skipped)} skipped (single class present)")
+    if skipped:
+        print(f"Skipped: {skipped}")
