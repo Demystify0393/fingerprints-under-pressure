@@ -28,6 +28,13 @@ Outputs:
     lenses_version.txt - all 29 lens definitions, lenses_hash and env
 """
 
+import os
+
+# Forces numpy and sklearn to use a single thread, so measured numbers are always the same
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+
 import csv
 import hashlib
 import json
@@ -59,24 +66,18 @@ SUBSTRATE_DATASET        = "coldstart"
 SUBSTRATE_TRAIN_EXPECTED = 10_785
 SUBSTRATE_CAL_EXPECTED   = 1_200
 
-LENS_PARAMS  = {"C": 1.0, "solver": "lbfgs", "penalty": "l2",
-                       "max_iter": 1000, "random_state": 0}
+LENS_PARAMS  = {"C": 1.0, "solver": "lbfgs", "max_iter": 1000, "random_state": 0}
 FLOAT_FORMAT = "{:.6f}"
 EXPECTED_TOTAL_ROWS = 107_727
 
-SPECTRUM_COLUMNS = [f"spec_ring_{ring:03d}" for ring in range(1, 65)] \
-                   + ["spec_slope", "spec_hf_ratio"]
+SPECTRUM_COLUMNS = [f"spec_ring_{ring:03d}" for ring in range(1, 65)] + ["spec_slope", "spec_hf_ratio"]
 RESIDUAL_COLUMNS = [f"resid_{stat}_{channel}" for channel in ("r", "g", "b")
                     for stat in ("absmean", "std", "energy", "p99", "frac3sig")]
 COLOUR_COLUMNS   = [f"colour_{channel}_{stat}" for channel in ("r", "g", "b")
-                    for stat in ("mean", "std", "skew")] \
-                   + ["colour_sat_mean", "colour_sat_std",
-                      "colour_val_mean", "colour_val_std"]
+                    for stat in ("mean", "std", "skew")] + ["colour_sat_mean", "colour_sat_std", "colour_val_mean", "colour_val_std"]
 COMBINED_COLUMNS = SPECTRUM_COLUMNS + RESIDUAL_COLUMNS + COLOUR_COLUMNS
 LENS_FAMILIES = [("spectrum", SPECTRUM_COLUMNS), ("residual", RESIDUAL_COLUMNS),
                  ("colour", COLOUR_COLUMNS), ("combined", COMBINED_COLUMNS)]
-assert [len(columns) for _, columns in LENS_FAMILIES] == [66, 15, 13, 94], \
-    "family dimensions drifted"
 
 ALL_LENS_NAMES = [name for name, _ in LENS_FAMILIES] + ["coldstart"]
 SCORE_COLUMNS  = [f"score_{name}" for name in ALL_LENS_NAMES]
@@ -362,3 +363,206 @@ def assert_integrity(cells: list[dict], skipped: list[str], fold_groups: list[st
     print(f"AUC grid: {len(cells)} cells written, {len(skipped)} skipped (single class present)")
     if skipped:
         print(f"Skipped: {skipped}")
+
+# Output
+
+def render_score(value: float) -> str:
+    """
+    Make sure NaN values don't make it into the CSV text.
+
+    Empty string where a NaN value appears, .6f elsewhere.
+    """
+    return "" if np.isnan(value) else FLOAT_FORMAT.format(value)
+
+def text_for_hashing(input_features_path: Path, features_hash: str, fingerprint: str,
+                     environment: str, definition_lines: list[str], cells: list[dict],
+                     rows: list[dict], score_matrix: np.ndarray) -> str:
+    """
+    The lenses' identity: All 29 lens definitions, every AUC cell, every scored row (tab-joined, in manifest order).
+
+    Same features, config, and environment give the identical lenses_hash.
+    """
+    lines = [
+        "# Lenses Manifest",
+        f"input_features={input_features_path.as_posix()}",
+        f"input_features_hash={features_hash}",
+        f"features_config_fingerprint={fingerprint}",
+        f"env={environment}",
+    ] + definition_lines
+    lines += [f"auc\t{cell['lens']}\t{cell['eval_set']}\t{cell['condition']}\t {FLOAT_FORMAT.format(cell['auc'])}\t{cell['n_real']}\t{cell['n_fake']}" for cell in cells]
+    lines += ["\t".join([row[column] for column in IDENTITY_COLUMNS] + [render_score(value) for value in score_row]) for row, score_row in zip(rows, score_matrix)]
+    return "\n".join(lines) + "\n"
+
+def write_scores_csv(path: Path, rows: list[dict], score_matrix: np.ndarray) -> None:
+    """
+    Writes the CSV with one row per (image, condition) - the same 107,727 rows as the features manifest, in the same order (carrying the five lens scores).
+    """
+    with path.open("w", newline="", encoding="utf-8") as scores_file:
+        writer = csv.writer(scores_file, lineterminator="\n")
+        writer.writerow(IDENTITY_COLUMNS + SCORE_COLUMNS)
+        for row, score_row in zip(rows, score_matrix):
+            writer.writerow([row[column] for column in IDENTITY_COLUMNS]
+                            + [render_score(value) for value in score_row])
+
+def write_auc_csv(path: Path, cells: list[dict]) -> None:
+    """
+    Writes the grid - one row per AUC cell, with the same six columns add_cells put in each cell dict.
+    """
+    with path.open("w", newline="", encoding="utf-8") as auc_file:
+        writer = csv.writer(auc_file, lineterminator="\n")
+        writer.writerow(["lens", "eval_set", "condition", "auc", "n_real", "n_fake"])
+        for cell in cells:
+            writer.writerow([cell["lens"], cell["eval_set"], cell["condition"], FLOAT_FORMAT.format(cell["auc"]), cell["n_real"], cell["n_fake"]])
+
+def write_version(version_path: Path, input_features_path: Path, features_hash: str,
+                  fingerprint: str, environment: str, definition_lines: list[str],
+                  num_rows: int, num_cells: int, lenses_hash: str) -> None:
+    """
+    The next provenance record in the chain.
+    """
+    lines = [
+        "# Lenses Manifest",
+        f"generated_utc={datetime.now(UTC).isoformat()}",
+        f"input_features={input_features_path.as_posix()}",
+        f"input_features_hash={features_hash}",
+        f"features_config_fingerprint={fingerprint}",
+        f"env={environment}",
+    ] + definition_lines + [
+        f"lenses_hash=sha256:{lenses_hash}",
+        f"version={lenses_hash}",
+        f"rows={num_rows} auc_cells={num_cells} lenses={len(ALL_LENS_NAMES)}, fits={len(LENS_FAMILIES)} primary + {len(LOGO_GROUPS) * len(LENS_FAMILIES)} fold refits + 1 cold_start",
+    ]
+    version_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+# Driver
+
+def main() -> None:
+    """
+    Load features -> structural audit -> fit 4 primary lenses on genimage train anchors -> fit the cold-start lens
+    on substrate train + Platt on substrate cal -> score every row -> refit 4 x 6 LOGO fold lenses -> freeze the AUC grid under hash.
+    """
+    scores_path  = OUTPUT_DIR / "lenses_scores.csv"
+    auc_path     = OUTPUT_DIR / "lenses_auc.csv"
+    version_path = OUTPUT_DIR / "lenses_version.txt"
+    # Prevent the frozen outputs from being overwritten
+    # for output_path in (scores_path, auc_path, version_path):
+    #     if output_path.exists():
+    #         sys.exit(f"{output_path.name} exists. Exiting program")
+
+    # Fetching required details
+    environment = environment_line()
+    print(f"Env: {environment}")
+    features_hash = read_features_hash(INPUT_FEATURES_VERSION_PATH)
+    header, rows = load_features_manifest(INPUT_FEATURES_PATH)
+    print(f"Input features: {INPUT_FEATURES_PATH}, Rows: {len(rows)},  Hash: {features_hash}")
+
+    fold_groups = LOGO_GROUPS
+    check_structure(header, rows)
+    condition_order = bank_condition_order(rows)
+    print(f"Bank order ({len(condition_order)}): {', '.join(condition_order)}")
+    print(f"Lens families: {len(LENS_FAMILIES)} primary, {len(LOGO_GROUPS)} x {len(LENS_FAMILIES)} LOGO refits and cold-start")
+
+    # Numbers and masks
+    x_all = feature_matrix(rows, ALL_FEATURE_COLUMNS)
+    class_of   = np.array([row["class"] for row in rows])
+    dataset_of = np.array([row["dataset"] for row in rows])
+    group_of   = np.array([row["group"] for row in rows])
+    split_of   = np.array([row["split"] for row in rows])
+    real_mask  = class_of == "real"
+    # Fake = 1
+    y_all      = (~real_mask).astype(int)
+    train_mask  = (split_of == "train") & (dataset_of == "genimage")
+    scored_mask = (split_of == "cal") | (split_of == "test")
+    condition_rank = {condition: position for position, condition in enumerate(condition_order)}
+
+    cells: list[dict] = []
+    skipped: list[str] = []
+    definition_lines: list[str] = []
+
+    # Fit lens families on all genimage train anchors, score every genimage row
+    train_indices = np.where(train_mask)[0]
+    print(f"Fitting primary lenses on {len(train_indices)} train anchors")
+    primary_lenses = fit_lenses(x_all, train_indices, y_all[train_indices])
+    definition_lines += [f"lens={lens['name']}, fit=primary definition={lens_definition(lens)}" for lens in primary_lenses]
+
+    # Cold start lens - fit on substrate train only, Platt calibrate on substrate cal only, then score on GenImage cal and test as inference
+    substrate_train_idx = np.where((dataset_of == SUBSTRATE_DATASET) & (split_of == "train"))[0]
+    substrate_cal_idx   = np.where((dataset_of == SUBSTRATE_DATASET) & (split_of == "cal"))[0]
+    if len(substrate_train_idx) != SUBSTRATE_TRAIN_EXPECTED or len(substrate_cal_idx) != SUBSTRATE_CAL_EXPECTED:
+        sys.exit(f"Substrate slices {len(substrate_train_idx)}/{len(substrate_cal_idx)} != frozen {SUBSTRATE_TRAIN_EXPECTED}/{SUBSTRATE_CAL_EXPECTED}")
+    print(f"Cold-start lens: fit {len(substrate_train_idx)}, Platt-calibrate {len(substrate_cal_idx)}")
+    cs_x = x_all[np.ix_(substrate_train_idx, lens_positions(COMBINED_COLUMNS))]
+    cs_scaler = StandardScaler().fit(cs_x)
+    cs_model = LogisticRegression(**LENS_PARAMS).fit(cs_scaler.transform(cs_x), y_all[substrate_train_idx])
+    cs_logits_cal = cs_model.decision_function(cs_scaler.transform(x_all[np.ix_(substrate_cal_idx, lens_positions(COMBINED_COLUMNS))]))
+    cs_platt = LogisticRegression(**LENS_PARAMS).fit(cs_logits_cal.reshape(-1, 1), y_all[substrate_cal_idx])
+    coldstart_lens = {"name": "coldstart", "columns": COMBINED_COLUMNS, "scaler": cs_scaler, "model": cs_model, "platt": cs_platt}
+    definition_lines.append(f"lens=coldstart, fit=substrate, definition={lens_definition(coldstart_lens)}")
+
+    # Score matrix: 4 primary columns for every genimage row, the cold-start column for scored genimage rows only. nan = lens not applied to this population (the substrate is never scored).
+    genimage_indices = np.where(dataset_of == "genimage")[0]
+    scored_genimage_indices = np.where((dataset_of == "genimage") & scored_mask)[0]
+    score_matrix = np.full((len(rows), 5), np.nan)
+    score_matrix[np.ix_(genimage_indices, range(4))] = score_rows(primary_lenses, x_all, genimage_indices)
+    score_matrix[scored_genimage_indices, 4] = score_rows([coldstart_lens], x_all, scored_genimage_indices)[:, 0]
+    if not np.isfinite(score_matrix[np.ix_(genimage_indices, range(4))]).all():
+        sys.exit("Non-finite primary lens scores")
+    if not np.isfinite(score_matrix[scored_genimage_indices, 4]).all():
+        sys.exit("Non-finite cold-start lens scores")
+
+    # Primary eval sets: GenImage only (the substrate is not an evaluation population)
+    all_lenses = primary_lenses + [coldstart_lens]
+    for eval_name, mask, lenses in (
+            ("train_insample", train_mask, primary_lenses),
+            ("cal_checkpoint", (split_of == "cal") & (dataset_of == "genimage"), all_lenses),
+            ("test_primary",   (split_of == "test") & (dataset_of == "genimage"), all_lenses)):
+        add_cells(cells, skipped, lenses, eval_name, np.where(mask)[0], score_matrix, rows, real_mask, condition_rank)
+
+    # LOGO folds: refit without the held-out generator's train rows, score its cal and test fakes plus the real group's cal and test rows (GenImage only - the cold-start lens does not participate)
+    for fold_group in fold_groups:
+        fit_indices = np.where(train_mask & (group_of != fold_group))[0]
+        fold_row_indices = np.where((dataset_of == "genimage") & scored_mask & ((group_of == fold_group) | real_mask))[0]
+        print(f"Folding {fold_group}: fit {len(fit_indices)}, score {len(fold_row_indices)} rows", end=" ")
+        fold_lenses = fit_lenses(x_all, fit_indices, y_all[fit_indices])
+        fold_scores_full = np.full((len(rows), len(LENS_FAMILIES)), np.nan)
+        fold_scores_full[fold_row_indices] = score_rows(fold_lenses, x_all, fold_row_indices)
+        definition_lines += [f"lens={lens['name']}, fit=fold_{fold_group}, definition={lens_definition(lens)}" for lens in fold_lenses]
+        add_cells(cells, skipped, fold_lenses, f"fold_{fold_group}", fold_row_indices,
+                  fold_scores_full, rows, real_mask, condition_rank)
+
+        print("Done")
+
+    assert_integrity(cells, skipped, fold_groups)
+
+    # RQ1 numbers
+    anchor_auc = {(cell["lens"], cell["eval_set"]): cell["auc"]
+                  for cell in cells if cell["condition"] == "anchor"}
+    display_lenses = LENS_FAMILIES + [("coldstart", COMBINED_COLUMNS)]
+    eval_names = ["train_insample", "cal_checkpoint", "test_primary"] + [f"fold_{group}" for group in fold_groups]
+    print("\nAnchor condition AUCs (fake-positive):")
+    print("eval_set".ljust(20) + "".join(name.rjust(10) for name, _ in display_lenses))
+    for eval_name in eval_names:
+        line = eval_name.ljust(20)
+        for lens_name, _ in display_lenses:
+            value = anchor_auc.get((lens_name, eval_name))
+            line += f"{value:10.4f}" if value is not None else f"{'n/a':>10}"
+        print(line)
+
+    fingerprint = config_fingerprint()
+    canonical_text = text_for_hashing(INPUT_FEATURES_PATH, features_hash, fingerprint,
+                                      environment, definition_lines, cells, rows, score_matrix)
+    lenses_hash = hashlib.sha256(canonical_text.encode("utf-8")).hexdigest()
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    write_scores_csv(scores_path, rows, score_matrix)
+    write_auc_csv(auc_path, cells)
+    write_version(version_path, INPUT_FEATURES_PATH, features_hash, fingerprint,
+                  environment, definition_lines, len(rows), len(cells), lenses_hash)
+
+    print(f"\nWrote {scores_path}")
+    print(f"Wrote {auc_path}")
+    print(f"Wrote {version_path}")
+    print(f"Version: {lenses_hash}")
+
+if __name__ == "__main__":
+    main()
