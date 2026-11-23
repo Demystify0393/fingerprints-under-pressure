@@ -51,42 +51,42 @@ from sklearn.preprocessing import StandardScaler
 import config as cfg
 
 # Constants
-INPUT_FEATURES_PATH         = Path("outputs/features/features_manifest.csv")
+INPUT_FEATURES_PATH = Path("outputs/features/features_manifest.csv")
 INPUT_FEATURES_VERSION_PATH = Path("outputs/features/features_version.txt")
-FEATURES_HASH_LINE_PREFIX   = "features_hash="
+FEATURES_HASH_LINE_PREFIX = "features_hash="
 OUTPUT_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("outputs/lenses")
 
-REAL_GROUPS      = {"Nature"}
-LOGO_GROUPS      = ["ADM", "Midjourney", "VQDM", "glide",
+REAL_GROUPS = {"Nature"}
+LOGO_GROUPS = ["ADM", "Midjourney", "VQDM", "glide",
                     "stable_diffusion_v_1_5", "wukong"]
 COLDSTART_GROUPS = ["airplane", "bicycle", "bird"]
-CLASS_VALUES     = {"real", "fake"}
+CLASS_VALUES = {"real", "fake"}
 
-SUBSTRATE_DATASET        = "coldstart"
+SUBSTRATE_DATASET  = "coldstart"
 SUBSTRATE_TRAIN_EXPECTED = 10_785
-SUBSTRATE_CAL_EXPECTED   = 1_200
+SUBSTRATE_CAL_EXPECTED = 1_200
 
-LENS_PARAMS  = {"C": 1.0, "solver": "lbfgs", "max_iter": 1000, "random_state": 0}
+LENS_PARAMS = {"C": 1.0, "solver": "lbfgs", "max_iter": 1000, "random_state": 0}
 FLOAT_FORMAT = "{:.6f}"
 EXPECTED_TOTAL_ROWS = 107_727
 
 SPECTRUM_COLUMNS = [f"spec_ring_{ring:03d}" for ring in range(1, 65)] + ["spec_slope", "spec_hf_ratio"]
 RESIDUAL_COLUMNS = [f"resid_{stat}_{channel}" for channel in ("r", "g", "b")
                     for stat in ("absmean", "std", "energy", "p99", "frac3sig")]
-COLOUR_COLUMNS   = [f"colour_{channel}_{stat}" for channel in ("r", "g", "b")
+COLOUR_COLUMNS = [f"colour_{channel}_{stat}" for channel in ("r", "g", "b")
                     for stat in ("mean", "std", "skew")] + ["colour_sat_mean", "colour_sat_std", "colour_val_mean", "colour_val_std"]
 COMBINED_COLUMNS = SPECTRUM_COLUMNS + RESIDUAL_COLUMNS + COLOUR_COLUMNS
 LENS_FAMILIES = [("spectrum", SPECTRUM_COLUMNS), ("residual", RESIDUAL_COLUMNS),
                  ("colour", COLOUR_COLUMNS), ("combined", COMBINED_COLUMNS)]
 
 ALL_LENS_NAMES = [name for name, _ in LENS_FAMILIES] + ["coldstart"]
-SCORE_COLUMNS  = [f"score_{name}" for name in ALL_LENS_NAMES]
+SCORE_COLUMNS = [f"score_{name}" for name in ALL_LENS_NAMES]
 
 ALL_FEATURE_COLUMNS = SPECTRUM_COLUMNS + RESIDUAL_COLUMNS + COLOUR_COLUMNS
-FEATURE_POSITION    = {column: index for index, column in enumerate(ALL_FEATURE_COLUMNS)}
+FEATURE_POSITION = {column: index for index, column in enumerate(ALL_FEATURE_COLUMNS)}
 
 IDENTITY_COLUMNS = ["dataset", "group", "class", "rel_path", "split", "coverage", "condition"]
-SPLITS_EXPECTED     = ("train", "cal", "test")
+SPLITS_EXPECTED = ("train", "cal", "test")
 
 # Helpers
 
