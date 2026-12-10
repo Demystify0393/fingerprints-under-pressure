@@ -131,8 +131,7 @@ def assign_split_roles(kept_records: list[dict]) -> dict:
             num_train, num_cal, num_test = split_counts(
                 len(members), cfg.TRAIN_FRAC, cfg.CALIBRATION_FRAC)
         # Cold-start cells have no test and every scored cell needs all three.
-        assert num_cal >= 1 and (num_test >= 1 or dataset_name == "coldstart"), \
-            f"Empty split in {cell_key}"
+        assert num_cal >= 1 and (num_test >= 1 or dataset_name == "coldstart"), f"Empty split in {cell_key}"
 
         for position, record in enumerate(members):
             record["split"] = ("train" if position < num_train
@@ -152,8 +151,7 @@ def assert_integrity(kept_records: list[dict], cell_counts: dict) -> None:
     times_seen: defaultdict[tuple[str, str], int] = defaultdict(int)
     for record in kept_records:
         times_seen[(record["dataset"], record["rel_path"])] += 1
-    assert all(count == 1 for count in times_seen.values()), \
-        "An image received two split rows"
+    assert all(count == 1 for count in times_seen.values()), "An image received two split rows"
     assigned_total = sum(sum(counts.values()) for counts in cell_counts.values())
     assert assigned_total == len(kept_records), "Assignment mismatch"
 
@@ -185,8 +183,7 @@ def text_for_hashing(input_table_hash: str, fingerprint: str,
         f"input_table_hash={input_table_hash}",
         f"splits_config_fingerprint={fingerprint}",
         f"seed={cfg.SPLIT_SEED}",
-    ] + ["\t".join(record[column] for column in SPLIT_COLUMNS)
-         for record in sorted_records]
+    ] + ["\t".join(record[column] for column in SPLIT_COLUMNS) for record in sorted_records]
     return "\n".join(lines) + "\n"
 
 
@@ -215,8 +212,7 @@ def write_split_version(version_path: Path, input_table_hash: str, fingerprint: 
         f"seed={cfg.SPLIT_SEED}",
         f"split_hash=sha256:{split_hash}",
         f"version={split_hash}",
-        (f"rows={sum(totals.values())} train={totals['train']} "
-        f"cal={totals['cal']} test={totals['test']}"),
+        f"rows={sum(totals.values())} train={totals['train']} cal={totals['cal']} test={totals['test']}",
         "folds:",
     ]
     lines += [f" - holdout={generator_group}" for generator_group in scored_fake_generators]
@@ -247,8 +243,7 @@ def main() -> None:
     cell_counts = assign_split_roles(kept_records)
     assert_integrity(kept_records, cell_counts)
 
-    totals = {split_name: sum(counts[split_name] for counts in cell_counts.values())
-              for split_name in SPLIT_NAMES}
+    totals = {split_name: sum(counts[split_name] for counts in cell_counts.values()) for split_name in SPLIT_NAMES}
     scored_fake_generators = print_logo_folds(cell_counts)
     sorted_records = sorted(kept_records, key=lambda record:
                             (record["dataset"], record["group"],

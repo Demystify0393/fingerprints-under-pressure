@@ -31,10 +31,9 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import config as cfg
 import numpy as np
 import sklearn
-
-import config as cfg
 
 # Constants
 

@@ -22,12 +22,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
+import config as cfg
 import imagehash
 import numpy as np
 import PIL
 from PIL import Image
-
-import config as cfg
 
 # Constants
 GENIMAGE_ROOT = Path(cfg.GENIMAGE_ROOT)
@@ -365,18 +364,14 @@ def write_outputs(all_records: list[ImageRecord], roster_notes: list[str]) -> No
         f"generated_utc={datetime.now(UTC).isoformat()}",
         f"csv_sha256={hashlib.sha256(ledger_path.read_bytes()).hexdigest()}",
         f"rows={len(all_records)} kept={num_kept} excluded={len(all_records) - num_kept}",
-        (f"Pins: MIN_NATIVE_DIM={cfg.MIN_NATIVE_DIM} DEDUPE={cfg.DEDUPE_HASH} "
-        f"Hamming<={cfg.DEDUPE_HAMMING_MAX} COLDSTART_CELL_CAP={cfg.COLDSTART_CELL_CAP} "
-        f"SPLIT_SEED={cfg.SPLIT_SEED}"),
-        (f"Roster: {', '.join(cfg.SCORED_FAKE_FOLDERS)} + {cfg.REAL_FOLDER} "
-        f"(BigGAN excluded)"),
-        (f"Env: python {sys.version.split()[0]} pillow {PIL.__version__} "
-        f"numpy {np.__version__} imagehash {getattr(imagehash, '__version__', 'n/a')}"),
+        f"Pins: MIN_NATIVE_DIM={cfg.MIN_NATIVE_DIM} DEDUPE={cfg.DEDUPE_HASH} Hamming<={cfg.DEDUPE_HAMMING_MAX} COLDSTART_CELL_CAP={cfg.COLDSTART_CELL_CAP} SPLIT_SEED={cfg.SPLIT_SEED}",
+        f"Roster: {', '.join(cfg.SCORED_FAKE_FOLDERS)} + {cfg.REAL_FOLDER} (BigGAN excluded)",
+        f"Env: python {sys.version.split()[0]} pillow {PIL.__version__} numpy {np.__version__} imagehash {getattr(imagehash, '__version__', 'n/a')}",
         "Notes:" + "".join(f"\n  - {note}" for note in roster_notes),
     ]
     summary_path = OUTPUT_DIR / "dataset_version.txt"
     summary_path.write_text("\n".join(summary_lines) + "\n", encoding="utf-8")
-    print(f"Wrote {ledger_path}  rows={len(all_records)} kept={num_kept}")
+    print(f"Wrote {ledger_path}, rows={len(all_records)}, kept={num_kept}")
 
 # Driver
 def main() -> None:

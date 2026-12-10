@@ -1,0 +1,10 @@
+# Data Summary (population definition record)
+generated_utc=2026-11-01T02:18:07.817742+00:00
+csv_sha256=b07036cdd11356e81fc519b5b54b813e5f825731464840ee596bd17c862efa8c
+rows=127373 kept=32799 excluded=94574
+Pins: MIN_NATIVE_DIM=256 DEDUPE=phash64 Hamming<=4 COLDSTART_CELL_CAP=2000 SPLIT_SEED=0
+Roster: ADM, glide, Midjourney, stable_diffusion_v_1_5, VQDM, wukong + Nature (BigGAN excluded)
+Env: python 3.13.2 pillow 13.0.0 numpy 2.5.4 imagehash 4.3.2
+Notes:
+  - Roster skip: BigGAN (not in scored roster)
+  - Substrate cap: 94545 rows sampled out (COLDSTART_CELL_CAP=2000 per category-class, seeded, pre-measurement)

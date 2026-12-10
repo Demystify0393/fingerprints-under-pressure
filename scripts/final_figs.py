@@ -1,5 +1,5 @@
 """
-final_figures.py - Create survival curve and LOGO matrix figures.
+final_figs.py - Create survival curve, LOGO matrix, and fold composition figures.
 """
 import csv
 
@@ -39,7 +39,7 @@ for ax, family in zip(axes, FAMILIES):
 axes[0].set_ylabel("AUC (fake-positive)")
 axes[1].legend(fontsize=7, loc="upper right")
 fig.tight_layout()
-fig.savefig("writeup_f1_survival_curves.png", dpi=200)
+fig.savefig("outputs/figures/writeup_f1_survival_curves.png", dpi=200)
 
 # F2 - LOGO anchor heatmap (anchor cells only)
 fig2, ax = plt.subplots(figsize=(7.2, 3))
@@ -53,7 +53,7 @@ for i, lens in enumerate(lens_order):
         ax.text(j, i, f"{value:.3f}", ha="center", va="center", fontsize=7, color="white" if value < 0.75 else "black")
 fig2.colorbar(im, ax=ax, label="AUC (fake-positive)")
 fig2.tight_layout()
-fig2.savefig("writeup_f2_logo_matrix.png", dpi=200)
+fig2.savefig("outputs/figures/writeup_f2_logo_matrix.png", dpi=200)
 
 # F3 - population composition: real vs. fake across primaries and LOGO folds
 POPULATION_ORDER = ["train_insample", "cal_checkpoint", "test_primary"] + fold_order
@@ -78,4 +78,4 @@ ax.legend(fontsize=8)
 # Provide more space depending on nr and nf values
 ax.set_ylim(0, max(nr + nf for nr, nf in zip(reals, fakes)) * 1.1)
 fig3.tight_layout()
-fig3.savefig("writeup_f3_fold_composition.png", dpi=200)
+fig3.savefig("outputs/figures/writeup_f3_fold_composition.png", dpi=200)

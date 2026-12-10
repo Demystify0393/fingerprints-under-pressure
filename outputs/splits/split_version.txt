@@ -1,0 +1,16 @@
+# Split Table
+generated_utc=2026-11-02T01:41:46.643908+00:00
+input_table=outputs/finalized_data/data_manifest.csv
+input_table_hash=b07036cdd11356e81fc519b5b54b813e5f825731464840ee596bd17c862efa8c
+splits_config_fingerprint=sha256:c27db055dff2c47be071b36a5c5b999952c27bf4868beb0bbda4b87888a0810e
+seed=0
+split_hash=sha256:049276fb9151835e3a96bda1f2a2439e7f6af6c54f23b53343cb34c2c45b4c50
+version=049276fb9151835e3a96bda1f2a2439e7f6af6c54f23b53343cb34c2c45b4c50
+rows=32799 train=25355 cal=3281 test=4163
+folds:
+ - holdout=ADM
+ - holdout=Midjourney
+ - holdout=VQDM
+ - holdout=glide
+ - holdout=stable_diffusion_v_1_5
+ - holdout=wukong

@@ -1,0 +1,12 @@
+# Breakpoints Manifest
+generated_utc=2026-11-22T03:39:36.331923+00:00
+input_lenses=outputs/lenses/lenses_auc.csv
+input_lenses_hash=sha256:448d67ea60cc4e8a8cead36e202060ce158d6786214b636df19c158b317967e2
+features_config_fingerprint=sha256: c27db055dff2c47be071b36a5c5b999952c27bf4868beb0bbda4b87888a0810e
+env=python 3.13.2 numpy 2.5.4 scikit-learn 1.9.1
+Rule: breakpoint = first degradation ladder rung (severity order) with auc < anchor_auc - delta, anchor = the population's own anchor cell, deltas 0.05/0.10/0.15 (primary 0.10)
+bank=jpeg:jpeg_q85,jpeg_q70,jpeg_q50,jpeg_q30|blur:blur_s1.0,blur_s2.0,blur_s3.0,blur_s4.0|resize:resize_f0.85,resize_f0.7,resize_f0.5,resize_f0.3
+folds=fold_ADM,fold_Midjourney,fold_VQDM,fold_glide,fold_stable_diffusion_v_1_5,fold_wukong
+breakpoints_hash=sha256:f707cef2296742c614b4a220d74ddfe2252de2e4d3871b136895ed5cb7e8610c
+version=f707cef2296742c614b4a220d74ddfe2252de2e4d3871b136895ed5cb7e8610c
+curve_rows=510 breakpoint_rows=306 populations=2 primary, 6 folds

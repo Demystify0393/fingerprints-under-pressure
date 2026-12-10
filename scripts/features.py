@@ -27,14 +27,13 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import config as cfg
 import numpy as np
 import PIL
 import skimage
 from PIL import Image, ImageFilter
 from skimage.color import rgb2gray, rgb2hsv
 from skimage.filters import gaussian
-
-import config as cfg
 
 # Constants
 INPUT_ANCHOR_PATH         = Path("outputs/anchor_images/anchor_manifest.csv")
@@ -378,10 +377,8 @@ def main() -> None:
     anchor_rows = load_anchor_rows(INPUT_ANCHOR_PATH)
     num_full_bank = sum(1 for row in anchor_rows if row["coverage"] == "full_bank")
     num_anchor_only = len(anchor_rows) - num_full_bank
-    print(f"Input anchor: {INPUT_ANCHOR_PATH} Anchors: {len(anchor_rows)}  "
-          f"Hash: {anchor_hash}")
-    print(f"Coverage: full_bank {num_full_bank} x {len(bank)} = "
-          f"{num_full_bank * len(bank)} bank rows, anchor_only {num_anchor_only} x 1")
+    print(f"Input anchor: {INPUT_ANCHOR_PATH} Anchors: {len(anchor_rows)} Hash: {anchor_hash}")
+    print(f"Coverage: full_bank {num_full_bank} x {len(bank)} = {num_full_bank * len(bank)} bank rows, anchor_only {num_anchor_only} x 1")
 
     feature_rows: list[dict] = []
     for anchor_index, anchor_row in enumerate(anchor_rows, start=1):

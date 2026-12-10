@@ -11,10 +11,6 @@ Output (defaults to outputs/anchor_images/):
     <dataset>/<group>/<class>/<name>.jpg - One anchor per kept image
     anchor_manifest.csv                  - One row per anchor, joined to its split role
     anchor_version.txt                   - Provenance, anchor_hash, and environment
-
-Usage:
-    python create_anchor.py
-    python anchor.py outputs/<custom_path>
 """
 
 import csv
@@ -25,9 +21,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PIL import Image
-
 import config as cfg
+from PIL import Image
 
 INPUT_SPLIT_PATH         = Path("outputs/splits/split_manifest.csv")
 INPUT_SPLIT_VERSION_PATH = Path("outputs/splits/split_version.txt")

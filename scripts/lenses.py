@@ -42,13 +42,12 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import config as cfg
 import numpy as np
 import sklearn
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import StandardScaler
-
-import config as cfg
 
 # Constants
 INPUT_FEATURES_PATH = Path("outputs/features/features_manifest.csv")
@@ -57,8 +56,7 @@ FEATURES_HASH_LINE_PREFIX = "features_hash="
 OUTPUT_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("outputs/lenses")
 
 REAL_GROUPS = {"Nature"}
-LOGO_GROUPS = ["ADM", "Midjourney", "VQDM", "glide",
-                    "stable_diffusion_v_1_5", "wukong"]
+LOGO_GROUPS = ["ADM", "Midjourney", "VQDM", "glide", "stable_diffusion_v_1_5", "wukong"]
 COLDSTART_GROUPS = ["airplane", "bicycle", "bird"]
 CLASS_VALUES = {"real", "fake"}
 

@@ -1,0 +1,9 @@
+# Features Manifest
+generated_utc=2026-11-09T02:17:12.306001+00:00
+input_anchor=outputs/anchor_images/anchor_manifest.csv
+input_anchor_hash=sha256:0435db957707076fc53a37edcf462d7f9df3f96219bebb329201db725a2fb47b
+features_config_fingerprint=sha256: c27db055dff2c47be071b36a5c5b999952c27bf4868beb0bbda4b87888a0810e
+env=python 3.13.2 pillow 13.0.0 numpy 2.5.4 scikit-image 0.26.0
+features_hash=sha256:b2ef954cd27a334d0e813c8d706591a9c10c9f9002a8c6a3704b088bda9c6179
+version=b2ef954cd27a334d0e813c8d706591a9c10c9f9002a8c6a3704b088bda9c6179
+rows=107727 bank_rows=81172 anchor_rows=26555
